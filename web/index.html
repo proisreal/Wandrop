@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FaceDrop</title>
+<style>
+  :root{
+    --bg:#09090b;--surface:#111114;--surface2:#18181c;--border:#27272a;
+    --text:#fafafa;--text2:#a1a1aa;--muted:#71717a;
+    --accent:#2dd4bf;--accent-soft:rgba(45,212,191,.10);--accent-border:rgba(45,212,191,.28);--accent-text:#042f2e;
+    --ok:#22c55e;--danger:#f43f5e;
+    --radius:16px;--radius-sm:12px;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:32px 18px 48px;max-width:520px;margin-inline:auto;
+    -webkit-font-smoothing:antialiased;
+  }
+  .header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+  h1{font-size:28px;font-weight:700;letter-spacing:-.025em;margin:0}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;
+    background:var(--accent-soft);border:1px solid var(--accent-border);
+    color:var(--accent);font-size:11px;font-weight:600;
+    padding:5px 11px;border-radius:999px;white-space:nowrap;
+  }
+  .pill.idle{background:var(--surface2);border-color:var(--border);color:var(--text2)}
+  .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .sub{color:var(--text2);font-size:14px;line-height:1.45;margin:0 0 22px}
+  .card{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius);padding:18px;margin-bottom:14px;
+  }
+  .eyebrow{
+    font-size:11px;font-weight:700;letter-spacing:.08em;
+    color:var(--muted);text-transform:uppercase;margin:0 0 12px;
+  }
+  label{display:block;color:var(--text2);font-size:12px;margin:0 0 6px}
+  input,select{
+    width:100%;background:var(--surface2);border:1px solid var(--border);
+    color:var(--text);border-radius:var(--radius-sm);
+    padding:11px 13px;font-size:14px;margin-bottom:13px;outline:none;
+    transition:border-color .15s;
+  }
+  input:focus,select:focus{border-color:var(--accent)}
+  input#code{font-size:16px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+  .actions{display:flex;gap:10px;align-items:center;margin-top:4px}
+  button{
+    background:var(--accent);color:var(--accent-text);border:0;
+    border-radius:var(--radius-sm);padding:11px 18px;
+    font-weight:700;font-size:14px;cursor:pointer;
+    transition:opacity .15s,transform .08s;flex:1;
+  }
+  button:active{transform:scale(.99)}
+  button.secondary{
+    background:var(--surface2);color:var(--text2);
+    border:1px solid var(--border);font-weight:500;flex:0 0 auto;
+  }
+  button:disabled{opacity:.45;cursor:default}
+  .dropzone{
+    border:1.5px dashed var(--border);border-radius:var(--radius-sm);
+    background:var(--surface2);padding:24px 16px;text-align:center;
+    color:var(--text2);font-size:13px;cursor:pointer;margin-bottom:12px;
+    transition:border-color .15s,background .15s,color .15s;
+  }
+  .dropzone.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .dropzone strong{display:block;color:var(--text);font-size:14px;margin-bottom:4px}
+  #status{color:var(--text2);font-size:12px;margin-top:10px;min-height:16px}
+  #log{
+    background:var(--surface2);border:1px solid var(--border);
+    border-radius:var(--radius-sm);padding:12px;
+    font-family:ui-monospace,Consolas,monospace;font-size:12px;
+    height:130px;overflow:auto;white-space:pre-wrap;color:var(--text2);
+  }
+  .note{color:var(--muted);font-size:12px;line-height:1.45;margin:10px 0 0}
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>FaceDrop</h1>
+  <span id="pill" class="pill idle"><span class="dot"></span><span id="pillText">Not paired</span></span>
+</div>
+<p class="sub">Instant file sharing between your phone and PC — works right in the browser.</p>
+
+<div class="card">
+  <p class="eyebrow">Connection</p>
+  <label for="relay">Relay URL</label>
+  <input id="relay" placeholder="https://your-relay.onrender.com" autocomplete="off">
+  <label for="code">Pairing code</label>
+  <input id="code" placeholder="K7QX2P" autocomplete="off">
+  <label for="name">This device's name</label>
+  <input id="name" placeholder="Phone browser">
+  <div class="actions">
+    <button id="connect">Connect</button>
+    <button id="unpair" class="secondary">Unpair</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <p class="eyebrow">Send files</p>
+  <label for="target">Recipient</label>
+  <select id="target"><option value="all">Everyone in the room (broadcast)</option></select>
+  <div id="dropzone" class="dropzone">
+    <strong>Drop files here</strong>
+    or click to choose files
+  </div>
+  <input type="file" id="files" multiple hidden>
+  <button id="send" disabled>Send selected files</button>
+  <p class="note">Folders: zip them first in the browser fallback. The Windows and Android apps zip folders automatically.</p>
+</div>
+
+<div class="card">
+  <p class="eyebrow">Activity</p>
+  <div id="log"></div>
+  <p class="note">Received files auto-download while this page stays open.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = m => { const el=$("log"); el.textContent += m+"\n"; el.scrollTop = el.scrollHeight; };
+const setPill = (text, ok) => { $("pillText").textContent=text; $("pill").className = ok ? "pill" : "pill idle"; };
+let base="", code="", deviceId="", pollTimer=null, pendingFiles=[];
+
+async function sha256(buf){
+  const h = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function postJson(path, body){
+  const r = await fetch(base+path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
+}
+async function getJson(path){
+  const r = await fetch(base+path);
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
+}
+
+const dz = $("dropzone");
+dz.onclick = () => $("files").click();
+dz.ondragover = e => { e.preventDefault(); dz.classList.add("active"); };
+dz.ondragleave = () => dz.classList.remove("active");
+dz.ondrop = e => {
+  e.preventDefault(); dz.classList.remove("active");
+  pendingFiles = [...e.dataTransfer.files];
+  dz.innerHTML = pendingFiles.length
+    ? `<strong>${pendingFiles.length} file(s) ready</strong>${pendingFiles.map(f=>f.name).join(", ")}`
+    : "<strong>Drop files here</strong>or click to choose files";
+};
+$("files").onchange = () => {
+  pendingFiles = [...$("files").files];
+  dz.innerHTML = pendingFiles.length
+    ? `<strong>${pendingFiles.length} file(s) ready</strong>${pendingFiles.map(f=>f.name).join(", ")}`
+    : "<strong>Drop files here</strong>or click to choose files";
+};
+
+$("connect").onclick = async () => {
+  base = $("relay").value.trim().replace(/\/+$/,"");
+  code = $("code").value.trim().toUpperCase();
+  const name = $("name").value.trim() || "Web device";
+  if(!base || !code){ $("status").textContent="Enter relay URL + pairing code."; return; }
+  if(!base.startsWith("http")) base = "http://"+base;
+  $("status").textContent = "Connecting…";
+  try{
+    const r = await postJson("/register", {code, name, platform:"web"});
+    deviceId = r.device_id;
+    localStorage.setItem("facedrop", JSON.stringify({base, code, name, deviceId}));
+    setPill("Paired · "+code, true);
+    $("status").textContent = "Connected as "+name+" — receiving in background.";
+    $("send").disabled = false;
+    log("Paired. Polling for files…");
+    clearInterval(pollTimer);
+    pollTimer = setInterval(poll, 3000);
+    poll();
+  }catch(e){
+    setPill("Error", false);
+    $("status").textContent = "Could not reach relay: "+e.message;
+  }
+};
+
+$("unpair").onclick = () => {
+  deviceId = ""; clearInterval(pollTimer);
+  localStorage.removeItem("facedrop");
+  setPill("Not paired", false);
+  $("send").disabled = true;
+  $("status").textContent = "Unpaired.";
+};
+
+async function refreshDevices(){
+  try{
+    const devs = await getJson(`/devices?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+    const sel = $("target"); const cur = sel.value;
+    sel.innerHTML = '<option value="all">Everyone in the room (broadcast)</option>';
+    for(const d of devs){ if(d.device_id===deviceId) continue;
+      const o=document.createElement("option"); o.value=d.device_id;
+      o.textContent = (d.online?"● ":"○ ")+d.name+" ("+d.platform+")"; sel.appendChild(o); }
+    sel.value = cur;
+  }catch(e){}
+}
+
+async function poll(){
+  if(!deviceId) return;
+  refreshDevices();
+  try{
+    const items = await getJson(`/inbox?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+    for(const t of items){
+      const r = await fetch(`${base}/transfers/${t.id}/download?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+      if(!r.ok) continue;
+      const buf = await r.arrayBuffer();
+      const got = await sha256(buf);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([buf]));
+      a.download = t.filename; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+      log((got===t.sha256 ? "↓ Received " : "↓ Received (checksum mismatch) ") + t.filename);
+      await postJson(`/transfers/${t.id}/ack`, {code, device_id: deviceId});
+    }
+  }catch(e){}
+}
+
+$("send").onclick = async () => {
+  if(!pendingFiles.length) return;
+  const target = $("target").value;
+  for(const f of pendingFiles){
+    try{
+      const buf = await f.arrayBuffer();
+      const sha = await sha256(buf);
+      const t = await postJson("/transfers", {code, from_device: deviceId, to_device: target,
+        filename: f.name, size: f.size, sha256: sha, content_type: f.type});
+      const r = await fetch(`${base}/transfers/${t.id}/upload`, {method:"POST", body: buf});
+      if(!r.ok) throw new Error("upload HTTP "+r.status);
+      log("✓ Sent "+f.name);
+    }catch(e){ log("✗ Failed "+f.name+": "+e.message); }
+  }
+  pendingFiles = []; $("files").value = "";
+  dz.innerHTML = "<strong>Drop files here</strong>or click to choose files";
+};
+
+try{
+  const saved = JSON.parse(localStorage.getItem("facedrop")||"null");
+  if(saved){ $("relay").value=saved.base; $("code").value=saved.code; $("name").value=saved.name; }
+}catch(e){}
+</script>
+</body>
+</html>
