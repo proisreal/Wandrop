@@ -473,8 +473,8 @@ class FaceDropApp:
             try:
                 for w in (self.bar_frame, self.bar_label, self.bar_hint, self.dock_listbox):
                     w.drop_target_register(DND_FILES)
-                    w.dnd_bind("<<DropEnter>>", lambda e: self._bar_expand(True))
-                    w.dnd_bind("<<DropLeave>>", lambda e: self._bar_expand(False))
+                    w.dnd_bind("<<DropEnter>>", self._on_drag_enter)
+                    w.dnd_bind("<<DropLeave>>", self._on_drag_leave)
                     w.dnd_bind("<<Drop>>", self._on_drop)
             except Exception:
                 pass
@@ -502,6 +502,19 @@ class FaceDropApp:
         except Exception:
             pass
 
+    def _on_drag_enter(self, _event=None):
+        """Show the top-centre notch only when the user is dragging/holding a file."""
+        if not self._dock_mode:
+            self.bar_window.deiconify()
+            self.bar_window.lift()
+        self._bar_expand(True)
+
+    def _on_drag_leave(self, _event=None):
+        """Hide the notch again when the dragged file leaves."""
+        self._bar_expand(False)
+        if not self._dock_mode:
+            self.bar_window.withdraw()
+
     def _bar_expand(self, expanded):
         self._wave_active = bool(expanded)
         self.bar_label.configure(
@@ -510,27 +523,34 @@ class FaceDropApp:
         self._position_bar(expanded)
         if expanded:
             self._animate_waves()
+        elif hasattr(self, "wave_canvas"):
+            try:
+                self.wave_canvas.delete("all")
+                self.wave_canvas.pack_forget()
+            except Exception:
+                pass
 
     def _animate_waves(self):
-        """Apple-like outward concentric wave rings on the top pill canvas."""
+        """Short outward wave rings flowing just past the edge of the top notch."""
         if not self._wave_active or self._stop:
             return
         try:
             if not hasattr(self, "wave_canvas"):
                 self.wave_canvas = tk.Canvas(
-                    self.bar_frame, height=28, bg=PANEL, highlightthickness=0
+                    self.bar_frame, height=18, bg="#000000", highlightthickness=0
                 )
-                self.wave_canvas.pack(side="bottom", fill="x")
             c = self.wave_canvas
+            if not c.winfo_ismapped():
+                c.pack(side="bottom", fill="x")
             c.delete("all")
-            cx, cy = c.winfo_width() // 2 or 165, 14
-            for i in range(3):
-                r = ((self._wave_phase + i * 28) % 90) + 8
-                color = ACCENT if r < 45 else "#1e3a5f"
-                c.create_oval(cx - r, cy - r * 0.28, cx + r, cy + r * 0.28,
-                              outline=color, width=1.5)
-            self._wave_phase = (self._wave_phase + 5) % 90
-            self.bar_window.after(50, self._animate_waves)
+            cx, cy = (c.winfo_width() or 320) // 2, 9
+            for i in range(2):
+                r = ((self._wave_phase + i * 16) % 28) + 6
+                color = ACCENT if r < 20 else "#1e3a5f"
+                c.create_oval(cx - r, cy - r * 0.18, cx + r, cy + r * 0.18,
+                              outline=color, width=1.2)
+            self._wave_phase = (self._wave_phase + 3) % 28
+            self.bar_window.after(60, self._animate_waves)
         except Exception:
             pass
 
