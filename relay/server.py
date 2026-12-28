@@ -40,6 +40,12 @@ _lock = threading.Lock()
 _devices = {}    # device_id -> {device_id, token, code, name, platform, last_seen, created}
 _transfers = {}  # id -> {id, code, from_device, to_device, filename, size, sha256,
                  #        content_type, status, created, uploaded_at, acked_by[], path}
+_room_otps = {}  # code -> active 6-digit one-time verification code (consumed on use)
+
+
+def _gen_otp():
+    import secrets
+    return f"{secrets.randbelow(1000000):06d}"
 
 
 def _now():
@@ -206,16 +212,50 @@ class Handler(BaseHTTPRequestHandler):
             code = _norm_code(body.get("code", ""))
             if not code:
                 return self._send_json({"error": "code required"}, 400)
+            provided_otp = (body.get("otp") or "").strip()
             name = (body.get("name") or "Device").strip()[:64] or "Device"
             platform = (body.get("platform") or "unknown").strip()[:32]
             device_id = uuid.uuid4().hex
             token = uuid.uuid4().hex
             with _lock:
+                existing_in_room = [d for d in _devices.values() if d["code"] == code]
+                if not existing_in_room:
+                    # First device in the room becomes host and receives a 6-digit one-time code
+                    otp_out = _gen_otp()
+                    _room_otps[code] = otp_out
+                    role = "host"
+                else:
+                    # If caller supplies an OTP (or server enforces it), verify & consume once
+                    require_otp = os.environ.get("FACEDROP_REQUIRE_OTP", "0") == "1"
+                    expected = _room_otps.get(code)
+                    if provided_otp or require_otp:
+                        if not expected or provided_otp != expected:
+                            return self._send_json({"error": "invalid or already-used one-time code"}, 403)
+                        # Consume OTP so it can only be used once
+                        _room_otps.pop(code, None)
+                    otp_out = None
+                    role = "peer"
                 _devices[device_id] = {"device_id": device_id, "token": token, "code": code,
                                        "name": name, "platform": platform,
                                        "last_seen": _now(), "created": _now()}
-            return self._send_json({"device_id": device_id, "token": token,
-                                    "code": code, "name": name, "platform": platform})
+            resp = {"device_id": device_id, "token": token, "code": code,
+                    "name": name, "platform": platform, "role": role}
+            if otp_out:
+                resp["otp"] = otp_out
+                resp["qr_payload"] = f"facedrop://pair?code={code}&otp={otp_out}"
+            return self._send_json(resp)
+
+        if path == "/rooms/new_otp":
+            body = self._read_json()
+            code = _norm_code(body.get("code", ""))
+            device_id = body.get("device_id", "")
+            if not self._check_device(code, device_id):
+                return self._send_json({"error": "unknown device for this code"}, 401)
+            with _lock:
+                otp_out = _gen_otp()
+                _room_otps[code] = otp_out
+            return self._send_json({"code": code, "otp": otp_out,
+                                    "qr_payload": f"facedrop://pair?code={code}&otp={otp_out}"})
 
         if path == "/transfers":
             body = self._read_json()

@@ -1,6 +1,7 @@
 package com.facedrop
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -10,9 +11,8 @@ import java.io.File
 
 /**
  * Share target (ACTION_SEND / ACTION_SEND_MULTIPLE).
- * Appears in the system Share sheet as "FaceDrop": copies the shared
- * content URIs to temp files, uploads them to the paired room, and closes.
- * Works without opening the main app first (uses saved pairing prefs).
+ * - If 0 or 1 other device is in the room: uploads automatically and closes.
+ * - If multiple devices are available: shows a dialog asking which device to send to.
  */
 class ShareActivity : Activity() {
 
@@ -31,19 +31,37 @@ class ShareActivity : Activity() {
             return
         }
 
-        // Upload off the UI thread, then close.
         Thread {
             try {
                 val client = ApiClient(prefs.relayUrl)
-                for (uri in uris) {
-                    val tmp = copyToTemp(uri)
-                    val name = queryName(uri) ?: "shared_file"
-                    client.sendFile(prefs.code, prefs.deviceId, prefs.target, tmp, name)
-                    tmp.delete()
+                val devsJson = client.devices(prefs.code, prefs.deviceId)
+                val others = mutableListOf<Pair<String, String>>() // (device_id, label)
+                for (i in 0 until devsJson.length()) {
+                    val d = devsJson.getJSONObject(i)
+                    val id = d.getString("device_id")
+                    if (id == prefs.deviceId) continue
+                    val dot = if (d.optBoolean("online", false)) "● " else "○ "
+                    others.add(id to "$dot${d.getString("name")} (${d.optString("platform", "device")})")
                 }
-                runOnUiThread {
-                    Toast.makeText(this, "FaceDrop: sent ✓", Toast.LENGTH_SHORT).show()
-                    finish()
+
+                when (others.size) {
+                    0 -> uploadAndFinish(client, prefs, uris, "all")
+                    1 -> uploadAndFinish(client, prefs, uris, others[0].first)
+                    else -> {
+                        val labels = (listOf("Everyone in the room (broadcast)") + others.map { it.second }).toTypedArray()
+                        val ids = listOf("all") + others.map { it.first }
+                        runOnUiThread {
+                            AlertDialog.Builder(this)
+                                .setTitle("Send to…")
+                                .setItems(labels) { _, which ->
+                                    Thread {
+                                        uploadAndFinish(client, prefs, uris, ids[which])
+                                    }.start()
+                                }
+                                .setOnCancelListener { finish() }
+                                .show()
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -52,6 +70,26 @@ class ShareActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    private fun uploadAndFinish(client: ApiClient, prefs: Prefs, uris: List<Uri>, target: String) {
+        try {
+            for (uri in uris) {
+                val tmp = copyToTemp(uri)
+                val name = queryName(uri) ?: "shared_file"
+                client.sendFile(prefs.code, prefs.deviceId, target, tmp, name)
+                tmp.delete()
+            }
+            runOnUiThread {
+                Toast.makeText(this, "FaceDrop: sent", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "FaceDrop: send failed (${e.message})", Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
     }
 
     private fun collectUris(intent: Intent?): List<Uri> {
