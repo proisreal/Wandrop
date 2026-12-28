@@ -228,11 +228,15 @@ class FaceDropApp:
         self.ui_queue = queue.Queue()
         self.devices = []          # list of device dicts
         self.target = "all"        # "all" or device_id
+        self.recent_files = []     # list of (direction, name)
+        self._dock_mode = False    # True when enlarged into scrollable File Dock
+        self._hide_after_id = None
         self._stop = False
         self._build_main_window()
         self._build_drop_bar()
         self._refresh_pairing_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.hide_main)
+        self.root.bind("<Button-3>", self._bar_menu_popup)
         self.root.after(150, self._drain_queue)
         if self.cfg.paired:
             self._start_background()
@@ -368,6 +372,7 @@ class FaceDropApp:
         self.bar_menu = tk.Menu(self.bar_window, tearoff=0, bg=PANEL, fg=TEXT,
                                 activebackground=PANEL2, activeforeground=TEXT)
         self.bar_menu.add_command(label="Open", command=self.show_main)
+        self.bar_menu.add_command(label="Summon File Dock", command=self.summon_file_dock)
         self.bar_menu.add_command(label="Choose Files…", command=self.on_choose_files)
         self.bar_menu.add_separator()
         self.bar_menu.add_command(label="Quit", command=self.quit_app)
@@ -376,9 +381,31 @@ class FaceDropApp:
             w.bind("<Double-Button-1>", lambda e: self.show_main())
         self.bar_window.bind("<Button-3>", self._bar_menu_popup)
 
+        # Scrollable File Dock container (hidden until "Summon File Dock" is clicked)
+        self.dock_container = tk.Frame(self.bar_frame, bg=PANEL)
+        dock_hdr = tk.Frame(self.dock_container, bg=PANEL)
+        dock_hdr.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(dock_hdr, text="FILE DOCK  (recent transfers)", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(side="left")
+        tk.Button(dock_hdr, text="Hide", bg=PANEL2, fg=TEXT, relief="flat",
+                  font=("Segoe UI", 8), padx=8, pady=2,
+                  command=self.hide_file_dock).pack(side="right")
+        list_wrap = tk.Frame(self.dock_container, bg=PANEL)
+        list_wrap.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        self.dock_scroll = tk.Scrollbar(list_wrap, orient="vertical")
+        self.dock_listbox = tk.Listbox(
+            list_wrap, bg=PANEL2, fg=TEXT, relief="flat",
+            highlightbackground=BORDER, highlightthickness=1,
+            selectbackground=ACCENT_DARK, selectforeground=TEXT,
+            font=("Segoe UI", 9), yscrollcommand=self.dock_scroll.set,
+        )
+        self.dock_scroll.config(command=self.dock_listbox.yview)
+        self.dock_listbox.pack(side="left", fill="both", expand=True)
+        self.dock_scroll.pack(side="right", fill="y")
+
         if HAS_DND:
             try:
-                for w in (self.bar_frame, self.bar_label, self.bar_hint):
+                for w in (self.bar_frame, self.bar_label, self.bar_hint, self.dock_listbox):
                     w.drop_target_register(DND_FILES)
                     w.dnd_bind("<<DropEnter>>", lambda e: self._bar_expand(True))
                     w.dnd_bind("<<DropLeave>>", lambda e: self._bar_expand(False))
@@ -386,17 +413,69 @@ class FaceDropApp:
             except Exception:
                 pass
 
-        self._bar_expand(False)
-        self.bar_window.after(300, self._position_bar)
+        # Pill is hidden by default when idle; shown only during transfer or when summoned.
+        self._position_bar(False)
+        self.bar_window.withdraw()
 
     def _position_bar(self, expanded=False):
         try:
             sw = self.bar_window.winfo_screenwidth()
             sh = self.bar_window.winfo_screenheight()
-            w, h = (460, 92) if expanded else (460, 38)
+            if self._dock_mode:
+                w, h = 480, 260
+            elif expanded:
+                w, h = 460, 92
+            else:
+                w, h = 460, 38
             x = (sw - w) // 2
             y = sh - h - 12
             self.bar_window.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
+    def _show_pill_transfer(self, text, auto_hide_ms=None):
+        if self._hide_after_id:
+            try:
+                self.bar_window.after_cancel(self._hide_after_id)
+            except Exception:
+                pass
+            self._hide_after_id = None
+        self.bar_label.configure(text=f"  {text}  ", fg=ACCENT)
+        if not self._dock_mode:
+            self._position_bar(False)
+        self.bar_window.deiconify()
+        self.bar_window.lift()
+        if auto_hide_ms and not self._dock_mode:
+            self._hide_after_id = self.bar_window.after(auto_hide_ms, self.bar_window.withdraw)
+
+    def summon_file_dock(self):
+        """Show the pill and enlarge it into a scrollable File Dock."""
+        self._dock_mode = True
+        self._refresh_dock_list()
+        self.bar_label.pack_forget()
+        self.bar_hint.pack_forget()
+        self.dock_container.pack(fill="both", expand=True)
+        self._position_bar(False)
+        self.bar_window.deiconify()
+        self.bar_window.lift()
+
+    def hide_file_dock(self):
+        """Collapse and hide the File Dock back to idle."""
+        self._dock_mode = False
+        self.dock_container.pack_forget()
+        self.bar_label.pack(side="left", padx=10, pady=8)
+        self.bar_hint.pack(side="right", padx=10)
+        self._position_bar(False)
+        self.bar_window.withdraw()
+
+    def _refresh_dock_list(self):
+        try:
+            self.dock_listbox.delete(0, "end")
+            if not self.recent_files:
+                self.dock_listbox.insert("end", "No transfers yet.")
+            else:
+                for direction, name in self.recent_files:
+                    self.dock_listbox.insert("end", f"{direction}  {name}")
         except Exception:
             pass
 
@@ -545,6 +624,7 @@ class FaceDropApp:
 
     def _receive_one(self, t):
         os.makedirs(self.cfg.save_dir, exist_ok=True)
+        self.ui_queue.put(("progress", 0.3, f"Receiving {t['filename']}…"))
         dest = os.path.join(self.cfg.save_dir, t["filename"])
         # avoid overwriting
         base, ext = os.path.splitext(dest)
@@ -558,6 +638,7 @@ class FaceDropApp:
             self.ui_queue.put(("log", f"✗ {t['filename']}: checksum mismatch, kept anyway"))
         else:
             self.ui_queue.put(("log", f"↓ Received {t['filename']}"))
+        self.ui_queue.put(("progress", 1.0, f"Received {t['filename']}"))
         self.client.ack(t["id"], self.cfg.code, self.cfg.device_id)
 
     # ---------- UI queue ----------
@@ -580,8 +661,18 @@ class FaceDropApp:
                     frac, text = msg[1], msg[2]
                     self.bar["value"] = frac * 100
                     self.lbl_progress.configure(text=text)
+                    if frac >= 1.0:
+                        self._show_pill_transfer(text, auto_hide_ms=2000)
+                    else:
+                        self._show_pill_transfer(text)
                 elif kind == "log":
                     self._log(msg[1])
+                    if msg[1].startswith("✓ Sent "):
+                        self.recent_files.insert(0, ("↑ Sent", msg[1][7:]))
+                        self._refresh_dock_list()
+                    elif msg[1].startswith("↓ Received "):
+                        self.recent_files.insert(0, ("↓ Received", msg[1][11:]))
+                        self._refresh_dock_list()
         except queue.Empty:
             pass
         self.root.after(150, self._drain_queue)

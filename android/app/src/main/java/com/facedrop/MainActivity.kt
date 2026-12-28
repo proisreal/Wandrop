@@ -7,16 +7,19 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Simple pairing screen for FaceDrop:
- *   Relay URL, Pairing code, Device name, Connect button,
- *   plus a battery-optimization exemption button so Android doesn't kill
- *   the background ReceiverService.
+ * Pairing screen for FaceDrop:
+ *   - Status pill (tvStatus) is only shown during active connect/transfer/receive.
+ *   - Right-edge handle aligned at the Volume Up key position pulls out a
+ *     slidebar drawer showing recently received files.
  */
 class MainActivity : Activity() {
     private val prefs by lazy { Prefs(this) }
@@ -33,15 +36,92 @@ class MainActivity : Activity() {
         val btnBattery = findViewById<Button>(R.id.btnBattery)
         val tvStatus = findViewById<TextView>(R.id.tvStatus)
 
+        val edgeHandle = findViewById<View>(R.id.edgeHandle)
+        val drawerBackdrop = findViewById<View>(R.id.drawerBackdrop)
+        val sideDrawer = findViewById<LinearLayout>(R.id.sideDrawer)
+        val recentList = findViewById<LinearLayout>(R.id.recentList)
+        val btnCloseDrawer = findViewById<Button>(R.id.btnCloseDrawer)
+
+        fun showPill(text: String) {
+            tvStatus.text = text
+            tvStatus.visibility = View.VISIBLE
+        }
+
+        fun hidePill() {
+            tvStatus.visibility = View.GONE
+        }
+
+        fun openDrawer() {
+            recentList.removeAllViews()
+            val files = prefs.getRecentFiles()
+            if (files.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = "No files received yet."
+                    setTextColor(getColor(R.color.muted))
+                    textSize = 13f
+                }
+                recentList.addView(empty)
+            } else {
+                for (name in files) {
+                    val item = TextView(this).apply {
+                        text = name
+                        setTextColor(getColor(R.color.text))
+                        textSize = 13f
+                        background = getDrawable(R.drawable.bg_input)
+                        setPadding(32, 26, 32, 26)
+                        val lp = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
+                        lp.bottomMargin = 16
+                        layoutParams = lp
+                    }
+                    recentList.addView(item)
+                }
+            }
+            drawerBackdrop.visibility = View.VISIBLE
+            sideDrawer.visibility = View.VISIBLE
+        }
+
+        fun closeDrawer() {
+            drawerBackdrop.visibility = View.GONE
+            sideDrawer.visibility = View.GONE
+        }
+
+        // Pull left from the Volume Up edge handle (or tap it) to open the slidebar
+        var startX = 0f
+        edgeHandle.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = ev.rawX
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (startX - ev.rawX > 36f) {
+                        openDrawer()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (kotlin.math.abs(startX - ev.rawX) < 16f) {
+                        openDrawer()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        drawerBackdrop.setOnClickListener { closeDrawer() }
+        btnCloseDrawer.setOnClickListener { closeDrawer() }
+
         etRelay.setText(prefs.relayUrl)
         etCode.setText(prefs.code)
         etName.setText(prefs.deviceName.ifEmpty { Build.MODEL ?: "Android" })
 
+        // Pill stays hidden when idle; start background receiver if already paired
+        hidePill()
         if (prefs.paired) {
-            tvStatus.text = "Paired (${prefs.code}) — receiving in background"
             startReceiver()
-        } else {
-            tvStatus.text = "Not paired — enter relay URL + pairing code"
         }
 
         btnConnect.setOnClickListener {
@@ -53,7 +133,7 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
             if (!relay.startsWith("http")) relay = "http://$relay"
-            tvStatus.text = "Connecting…"
+            showPill("Connecting…")
             Thread {
                 try {
                     val res = ApiClient(relay).register(code, name, "android")
@@ -63,13 +143,14 @@ class MainActivity : Activity() {
                     prefs.deviceId = res.getString("device_id")
                     prefs.token = res.optString("token", "")
                     runOnUiThread {
-                        tvStatus.text = "Paired ($code) — receiving in background"
+                        hidePill()
                         startReceiver()
-                        Toast.makeText(this, "Connected!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Connected ($code)!", Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
-                        tvStatus.text = "Could not reach relay: ${e.message}"
+                        hidePill()
+                        Toast.makeText(this, "Could not reach relay: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             }.start()
@@ -78,14 +159,15 @@ class MainActivity : Activity() {
         btnUnpair.setOnClickListener {
             prefs.clearPairing()
             stopService(Intent(this, ReceiverService::class.java))
-            tvStatus.text = "Unpaired — background receiving stopped"
+            hidePill()
+            Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show()
         }
 
         btnBattery.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val pm = getSystemService(POWER_SERVICE) as PowerManager
                 if (pm.isIgnoringBatteryOptimizations(packageName)) {
-                    Toast.makeText(this, "Battery optimization already disabled ✓", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Battery optimization already disabled", Toast.LENGTH_SHORT).show()
                 } else {
                     try {
                         startActivity(Intent(

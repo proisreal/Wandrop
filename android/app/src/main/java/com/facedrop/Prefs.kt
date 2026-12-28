@@ -32,6 +32,20 @@ class Prefs(context: Context) {
         get() = sp.getString("target", "all") ?: "all"
         set(v) = sp.edit().putString("target", v).apply()
 
+    /** Recent received files, newest first, stored as newline-separated entries. */
+    fun addRecentFile(name: String) {
+        val current = getRecentFiles().toMutableList()
+        current.remove(name)
+        current.add(0, name)
+        val trimmed = current.take(30)
+        sp.edit().putString("recent_files", trimmed.joinToString("\n")).apply()
+    }
+
+    fun getRecentFiles(): List<String> {
+        val raw = sp.getString("recent_files", "") ?: ""
+        return if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotBlank() }
+    }
+
     val paired: Boolean get() = relayUrl.isNotEmpty() && code.isNotEmpty() && deviceId.isNotEmpty()
 
     fun clearPairing() {

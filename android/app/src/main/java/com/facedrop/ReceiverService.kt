@@ -68,6 +68,7 @@ class ReceiverService : Service() {
         val ok = expectedSha.isEmpty() || ApiClient.sha256Of(tmp) == expectedSha
         saveToDownloads(tmp, filename)
         tmp.delete()
+        prefs.addRecentFile(filename)
         client.ack(id, prefs.code, prefs.deviceId)
         notifyReceived(filename, ok)
     }
