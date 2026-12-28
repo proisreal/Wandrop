@@ -531,26 +531,26 @@ class FaceDropApp:
                 pass
 
     def _animate_waves(self):
-        """Compact outward wave rings strictly inside the 330x88 top notch."""
+        """Short outward wave rings flowing just past the edge of the top notch."""
         if not self._wave_active or self._stop:
             return
         try:
             if not hasattr(self, "wave_canvas"):
                 self.wave_canvas = tk.Canvas(
-                    self.bar_frame, height=24, bg="#000000", highlightthickness=0
+                    self.bar_frame, height=18, bg="#000000", highlightthickness=0
                 )
             c = self.wave_canvas
             if not c.winfo_ismapped():
                 c.pack(side="bottom", fill="x")
             c.delete("all")
-            cx, cy = (c.winfo_width() or 320) // 2, 12
-            for i in range(3):
-                r = ((self._wave_phase + i * 20) % 58) + 6
-                color = ACCENT if r < 34 else "#1e3a5f"
-                c.create_oval(cx - r, cy - r * 0.2, cx + r, cy + r * 0.2,
-                              outline=color, width=1.5)
-            self._wave_phase = (self._wave_phase + 4) % 58
-            self.bar_window.after(55, self._animate_waves)
+            cx, cy = (c.winfo_width() or 320) // 2, 9
+            for i in range(2):
+                r = ((self._wave_phase + i * 16) % 28) + 6
+                color = ACCENT if r < 20 else "#1e3a5f"
+                c.create_oval(cx - r, cy - r * 0.18, cx + r, cy + r * 0.18,
+                              outline=color, width=1.2)
+            self._wave_phase = (self._wave_phase + 3) % 28
+            self.bar_window.after(60, self._animate_waves)
         except Exception:
             pass
 
