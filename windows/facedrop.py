@@ -316,6 +316,16 @@ class FaceDropApp:
         self.root.geometry("520x560")
         self.root.configure(bg=BG)
         self.root.minsize(460, 480)
+        icon_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "assets", "facedrop-icon.png",
+        )
+        if os.path.exists(icon_path):
+            try:
+                self._app_icon = tk.PhotoImage(file=icon_path)
+                self.root.iconphoto(True, self._app_icon)
+            except Exception:
+                pass
 
         pad = {"padx": 16, "pady": 8}
         frame = tk.Frame(self.root, bg=BG)

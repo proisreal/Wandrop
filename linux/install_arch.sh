@@ -16,6 +16,7 @@ Type=Application
 Name=FaceDrop
 Comment=AirDrop-style file sharing with Dynamic Notch and Face ID approval
 Exec=$SCRIPT_DIR/run.sh
+Icon=$SCRIPT_DIR/../assets/facedrop-icon.png
 Terminal=false
 Categories=Utility;Network;
 EOF
