@@ -1,0 +1,14 @@
+# Deploy FaceDrop relay free on Render (https://render.com/docs/deploy-python)
+# Also works on Railway: create a service from this repo, start command below.
+services:
+  - type: web
+    name: facedrop-relay
+    runtime: python
+    buildCommand: ""
+    startCommand: "python server.py"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.0"
+      - key: PORT
+        sync: false  # Render sets PORT automatically
+    healthCheckPath: /health

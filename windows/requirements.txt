@@ -1,0 +1,4 @@
+# FaceDrop Windows — tkinter is in the Python standard library.
+# tkinterdnd2 enables real Explorer drag-and-drop onto the drop bar.
+# Without it the app still works via the file-picker buttons.
+tkinterdnd2>=0.4.2

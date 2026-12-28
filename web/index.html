@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FaceDrop — web</title>
+<style>
+  :root{--bg:#101418;--panel:#171c22;--panel2:#1d232b;--border:#262e38;--text:#e6edf3;--muted:#8b98a5;--accent:#2dd4bf;--danger:#f47067}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px;max-width:560px;margin-inline:auto}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px}
+  label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+  input,select{width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:9px 10px;font-size:14px}
+  button{background:var(--accent);color:#06231f;border:0;border-radius:6px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer;margin-top:12px}
+  button.secondary{background:var(--panel2);color:var(--text);font-weight:500}
+  button:disabled{opacity:.5;cursor:default}
+  #status{color:var(--accent);font-size:13px;margin-top:10px;min-height:18px}
+  #log{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;height:140px;overflow:auto;white-space:pre-wrap}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .row>*{flex:1}
+  .row>button{flex:0 0 auto}
+  .note{color:var(--muted);font-size:12px;line-height:1.5}
+</style>
+</head>
+<body>
+<h1>FaceDrop</h1>
+<p class="sub">Send files between devices via the relay — works from any browser.</p>
+
+<div class="card">
+  <label for="relay">Relay URL</label>
+  <input id="relay" placeholder="https://your-relay.onrender.com" autocomplete="off">
+  <label for="code">Pairing code (same on every device)</label>
+  <input id="code" placeholder="e.g. K7QX2P" autocomplete="off" style="text-transform:uppercase">
+  <label for="name">This device's name</label>
+  <input id="name" placeholder="Phone browser">
+  <button id="connect">Connect</button>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <label for="target">Send to</label>
+  <select id="target"><option value="all">Everyone in the room (broadcast)</option></select>
+  <div class="row">
+    <input type="file" id="files" multiple style="margin-top:12px">
+  </div>
+  <button id="send" disabled>Send files</button>
+  <p class="note">Folders: zip the folder first (browsers can't pick folders for upload in this fallback). The Windows/Android apps send folders as .zip automatically.</p>
+</div>
+
+<div class="card">
+  <label>Activity (received files auto-download while this page is open)</label>
+  <div id="log"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = m => { const el=$("log"); el.textContent += m+"\n"; el.scrollTop = el.scrollHeight; };
+let base="", code="", deviceId="", pollTimer=null;
+
+async function sha256(buf){
+  const h = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function postJson(path, body){
+  const r = await fetch(base+path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
+}
+async function getJson(path){
+  const r = await fetch(base+path);
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  return r.json();
+}
+
+$("connect").onclick = async () => {
+  base = $("relay").value.trim().replace(/\/+$/,"");
+  code = $("code").value.trim().toUpperCase();
+  const name = $("name").value.trim() || "Web device";
+  if(!base || !code){ $("status").textContent="Enter relay URL + code."; return; }
+  if(!base.startsWith("http")) base = "http://"+base;
+  $("status").textContent = "Connecting…";
+  try{
+    const r = await postJson("/register", {code, name, platform:"web"});
+    deviceId = r.device_id;
+    localStorage.setItem("facedrop", JSON.stringify({base, code, name, deviceId}));
+    $("status").textContent = "Connected as "+name+" — receiving in background.";
+    $("send").disabled = false;
+    log("Paired. Polling for files…");
+    clearInterval(pollTimer);
+    pollTimer = setInterval(poll, 3000);
+    poll();
+  }catch(e){ $("status").textContent = "Could not reach relay: "+e.message; }
+};
+
+async function refreshDevices(){
+  try{
+    const devs = await getJson(`/devices?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+    const sel = $("target"); const cur = sel.value;
+    sel.innerHTML = '<option value="all">Everyone in the room (broadcast)</option>';
+    for(const d of devs){ if(d.device_id===deviceId) continue;
+      const o=document.createElement("option"); o.value=d.device_id;
+      o.textContent = (d.online?"● ":"○ ")+d.name+" ("+d.platform+")"; sel.appendChild(o); }
+    sel.value = cur;
+  }catch(e){}
+}
+
+async function poll(){
+  if(!deviceId) return;
+  refreshDevices();
+  try{
+    const items = await getJson(`/inbox?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+    for(const t of items){
+      const r = await fetch(`${base}/transfers/${t.id}/download?code=${encodeURIComponent(code)}&device_id=${encodeURIComponent(deviceId)}`);
+      if(!r.ok) continue;
+      const buf = await r.arrayBuffer();
+      const got = await sha256(buf);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([buf]));
+      a.download = t.filename; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+      log((got===t.sha256 ? "↓ Received " : "↓ Received (checksum mismatch) ") + t.filename);
+      await postJson(`/transfers/${t.id}/ack`, {code, device_id: deviceId});
+    }
+  }catch(e){}
+}
+
+$("send").onclick = async () => {
+  const files = [...$("files").files];
+  if(!files.length) return;
+  const target = $("target").value;
+  for(const f of files){
+    try{
+      const buf = await f.arrayBuffer();
+      const sha = await sha256(buf);
+      const t = await postJson("/transfers", {code, from_device: deviceId, to_device: target,
+        filename: f.name, size: f.size, sha256: sha, content_type: f.type});
+      const r = await fetch(`${base}/transfers/${t.id}/upload`, {method:"POST", body: buf});
+      if(!r.ok) throw new Error("upload HTTP "+r.status);
+      log("✓ Sent "+f.name);
+    }catch(e){ log("✗ Failed "+f.name+": "+e.message); }
+  }
+  $("files").value = "";
+};
+
+// restore previous pairing
+try{
+  const saved = JSON.parse(localStorage.getItem("facedrop")||"null");
+  if(saved){ $("relay").value=saved.base; $("code").value=saved.code; $("name").value=saved.name; }
+}catch(e){}
+</script>
+</body>
+</html>
