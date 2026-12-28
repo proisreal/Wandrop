@@ -160,6 +160,70 @@ Open `web/index.html` directly in any phone or desktop browser — no build step
 
 ---
 
+## Open, Install & Uninstall (Step-by-Step)
+
+### Windows
+- **Install:**
+  1. Download & install **Python 3.11+** from [python.org](https://www.python.org/downloads/) (check **"Add python.exe to PATH"**).
+  2. Download the repo (`git clone https://github.com/proisreal/Wandrop.git` or **Code → Download ZIP** and extract it).
+  3. Open `windows\` and double-click **`run.bat`** (auto-installs `tkinterdnd2` for drag-and-drop).
+  4. *(Optional)* Double-click **`build_exe.bat`** to create a standalone `windows\dist\FaceDrop.exe`.
+  5. *(Optional)* Double-click **`install_autostart.bat`** to start FaceDrop automatically at Windows login.
+- **Open:**
+  - Double-click **`windows\run.bat`** (or **`windows\dist\FaceDrop.exe`**).
+  - If hidden in the background, **right-click → Open** or **Summon File Dock** (or drag any file to the top-centre of the screen to reveal the notch).
+- **Uninstall:**
+  1. Quit FaceDrop (**right-click → Quit**).
+  2. Remove autostart:
+     ```bat
+     python windows\autostart.py --remove
+     ```
+  3. Delete the `Wandrop` folder.
+  4. *(Optional)* Delete saved settings & Face ID data:
+     - `%APPDATA%\FaceDrop`
+     - `%LOCALAPPDATA%\FaceDrop`
+     - *(Your already-approved downloads stay safe in `%USERPROFILE%\Downloads\FaceDrop`.)*
+
+### Arch Linux + Hyprland
+- **Install:**
+  ```bash
+  git clone https://github.com/proisreal/Wandrop.git
+  cd Wandrop
+  chmod +x linux/run.sh linux/install_arch.sh
+  ./linux/install_arch.sh
+  ```
+  *(Optional for camera Face ID: `sudo pacman -S --needed python-opencv`.)*  
+  Copy `linux/hyprland.conf.snippet` into `~/.config/hypr/hyprland.conf` for proper floating/pinned notch rules.
+- **Open:**
+  ```bash
+  ./linux/run.sh
+  ```
+  *(Or launch **FaceDrop** from your app launcher after running `install_arch.sh`.)*
+- **Uninstall:**
+  ```bash
+  rm -f ~/.config/autostart/facedrop.desktop
+  rm -rf ~/.config/FaceDrop ~/.local/share/FaceDrop
+  # Then delete the Wandrop folder (approved files remain in ~/Downloads/FaceDrop)
+  ```
+
+### Android
+- **Install:**
+  1. Go to GitHub **Actions → Build Android APK** → open the latest green run → download **`FaceDrop-debug-apk`** → unzip **`app-debug.apk`**.
+  2. Tap `app-debug.apk` on your phone (enable **"Install unknown apps"** if prompted).
+  3. Open **FaceDrop** once, enter your Relay URL + Pairing Code, tap **Connect**, and tap **Disable battery optimization**.
+- **Open:**
+  - Tap the **FaceDrop** app icon to change settings or pull the **Volume-Up edge slidebar** for recent files.
+  - To send files without opening the app: **Share → FaceDrop** from any app.
+- **Uninstall:**
+  - Long-press the **FaceDrop** icon → **App info → Uninstall** (or **Settings → Apps → FaceDrop → Uninstall**).  
+  *(Already-received files stay in `Downloads/FaceDrop`.)*
+
+### Web Fallback
+- **Open:** Double-click **`web/index.html`** in any browser (no install needed).
+- **Uninstall:** Close the browser tab and delete the `web/index.html` file.
+
+---
+
 ## Run Automated Tests
 
 ```bash
