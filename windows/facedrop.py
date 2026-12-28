@@ -42,17 +42,17 @@ except Exception:
 APP_NAME = "FaceDrop"
 VERSION = "1.0.0"
 
-# ---- palette (dark, flat, no gradients) ----
-BG = "#101418"
-PANEL = "#171c22"
-PANEL2 = "#1d232b"
-BORDER = "#262e38"
-TEXT = "#e6edf3"
-MUTED = "#8b98a5"
+# ---- palette (zinc-950 / 21st.dev-inspired dark, flat, hairline borders) ----
+BG = "#09090b"
+PANEL = "#111114"
+PANEL2 = "#18181c"
+BORDER = "#27272a"
+TEXT = "#fafafa"
+MUTED = "#a1a1aa"
 ACCENT = "#2dd4bf"
-ACCENT_DARK = "#0f766e"
-DANGER = "#f47067"
-OK = "#3fb950"
+ACCENT_DARK = "#042f2e"
+DANGER = "#f43f5e"
+OK = "#22c55e"
 
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP_NAME)
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
