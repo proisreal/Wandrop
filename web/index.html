@@ -76,9 +76,52 @@
     height:130px;overflow:auto;white-space:pre-wrap;color:var(--text2);
   }
   .note{color:var(--muted);font-size:12px;line-height:1.45;margin:10px 0 0}
+  /* ---- Dynamic Notch (from @aloksivastava1025) ---- */
+  .dn-bezel{position:fixed;top:0;left:0;right:0;height:10px;background:#000;z-index:100}
+  .dn-notch{
+    position:fixed;top:10px;left:50%;transform:translate(-50%,-120%);
+    background:#000;border-bottom-left-radius:22px;border-bottom-right-radius:22px;
+    height:58px;padding:0 26px;display:flex;align-items:center;justify-content:center;
+    z-index:99;--glow-color:#3b82f6;--glow-color-dim:rgba(59,130,246,.22);
+    box-shadow:0 15px 35px rgba(0,0,0,.35),0 25px 60px var(--glow-color-dim);
+    transition:width .55s cubic-bezier(.34,1.56,.64,1),transform .65s cubic-bezier(.34,1.56,.64,1),box-shadow .5s ease;
+    font-family:Inter,system-ui,sans-serif;white-space:nowrap;
+  }
+  .dn-notch.active{transform:translate(-50%,0)}
+  .dn-notch::before,.dn-notch::after{content:"";position:absolute;top:-1px;width:20px;height:20px;background:transparent;pointer-events:none}
+  .dn-notch::before{right:100%;border-top-right-radius:20px;box-shadow:10px -10px 0 10px #000}
+  .dn-notch::after{left:100%;border-top-left-radius:20px;box-shadow:-10px -10px 0 10px #000}
+  .dn-content{display:flex;flex-direction:column;align-items:center;gap:4px}
+  .dn-top{color:#8c8c8c;font-size:12px;font-weight:500;letter-spacing:-.2px}
+  .dn-bottom-row{display:flex;align-items:center;gap:10px}
+  .dn-pixel{width:14px;height:14px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:1px;color:var(--glow-color);filter:drop-shadow(0 0 6px currentColor)}
+  .dn-pixel span{background:currentColor;border-radius:.5px;animation:dn-flicker 1s infinite alternate ease-in-out}
+  .dn-pixel span:nth-child(5){opacity:0;animation:none}
+  .dn-pixel span:nth-child(1){animation-delay:.1s}.dn-pixel span:nth-child(2){animation-delay:.8s}
+  .dn-pixel span:nth-child(3){animation-delay:.3s}.dn-pixel span:nth-child(4){animation-delay:.9s}
+  .dn-pixel span:nth-child(6){animation-delay:.4s}.dn-pixel span:nth-child(7){animation-delay:.7s}
+  .dn-pixel span:nth-child(8){animation-delay:.2s}.dn-pixel span:nth-child(9){animation-delay:.6s}
+  @keyframes dn-flicker{0%,15%{opacity:.1}85%,100%{opacity:1}}
+  .dn-bottom{
+    font-size:14px;font-weight:600;
+    background:linear-gradient(110deg,#fff 0%,rgba(255,255,255,.7) 20%,var(--glow-color) 40%,#fff 60%,rgba(255,255,255,.7) 80%,var(--glow-color) 100%);
+    background-size:200% auto;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+    animation:dn-shimmer 3s linear infinite;
+  }
+  @keyframes dn-shimmer{to{background-position:-200% center}}
 </style>
 </head>
 <body>
+<div class="dn-bezel"></div>
+<div id="dnNotch" class="dn-notch">
+  <div class="dn-content">
+    <div id="dnTop" class="dn-top">FaceDrop</div>
+    <div class="dn-bottom-row">
+      <div class="dn-pixel"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      <div id="dnBottom" class="dn-bottom">Idle</div>
+    </div>
+  </div>
+</div>
 <div class="header">
   <h1>FaceDrop</h1>
   <span id="pill" class="pill idle"><span class="dot"></span><span id="pillText">Not paired</span></span>
@@ -123,6 +166,17 @@
 const $ = id => document.getElementById(id);
 const log = m => { const el=$("log"); el.textContent += m+"\n"; el.scrollTop = el.scrollHeight; };
 const setPill = (text, ok) => { $("pillText").textContent=text; $("pill").className = ok ? "pill" : "pill idle"; };
+let dnTimer=null;
+function showNotch(top, bottom, color="#3b82f6", autoHideMs=0){
+  const n=$("dnNotch");
+  n.style.setProperty("--glow-color", color);
+  n.style.setProperty("--glow-color-dim", color+"38");
+  $("dnTop").textContent=top;
+  $("dnBottom").textContent=bottom;
+  n.classList.add("active");
+  if(dnTimer) clearTimeout(dnTimer);
+  if(autoHideMs) dnTimer=setTimeout(()=>n.classList.remove("active"), autoHideMs);
+}
 let base="", code="", deviceId="", pollTimer=null, pendingFiles=[];
 
 async function sha256(buf){
@@ -217,6 +271,7 @@ async function poll(){
       a.download = t.filename; a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
       log((got===t.sha256 ? "↓ Received " : "↓ Received (checksum mismatch) ") + t.filename);
+      showNotch(t.filename, "Received", "#82ff9e", 2500);
       await postJson(`/transfers/${t.id}/ack`, {code, device_id: deviceId});
     }
   }catch(e){}
@@ -227,6 +282,7 @@ $("send").onclick = async () => {
   const target = $("target").value;
   for(const f of pendingFiles){
     try{
+      showNotch(f.name, "Sending file", "#3b82f6", 0);
       const buf = await f.arrayBuffer();
       const sha = await sha256(buf);
       const t = await postJson("/transfers", {code, from_device: deviceId, to_device: target,
@@ -234,7 +290,8 @@ $("send").onclick = async () => {
       const r = await fetch(`${base}/transfers/${t.id}/upload`, {method:"POST", body: buf});
       if(!r.ok) throw new Error("upload HTTP "+r.status);
       log("✓ Sent "+f.name);
-    }catch(e){ log("✗ Failed "+f.name+": "+e.message); }
+      showNotch(f.name, "Sent", "#82ff9e", 2200);
+    }catch(e){ log("✗ Failed "+f.name+": "+e.message); showNotch(f.name, "Failed", "#ff99a8", 3000); }
   }
   pendingFiles = []; $("files").value = "";
   dz.innerHTML = "<strong>Drop files here</strong>or click to choose files";

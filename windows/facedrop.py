@@ -484,7 +484,7 @@ class FaceDropApp:
         self.bar_window.withdraw()
 
     def _position_bar(self, expanded=False):
-        """Top-centre floating pill (~240px wide, expanding to ~330px when scanning/hover)."""
+        """Top-centre flush Dynamic Notch (pure #000000, y=0, ~240px expanding to ~330px)."""
         try:
             sw = self.bar_window.winfo_screenwidth()
             if self._dock_mode:
@@ -492,10 +492,13 @@ class FaceDropApp:
             elif expanded:
                 w, h = 330, 88
             else:
-                w, h = 240, 42
+                w, h = 240, 46
             x = (sw - w) // 2
-            y = 14
+            y = 0
             self.bar_window.geometry(f"{w}x{h}+{x}+{y}")
+            self.bar_frame.configure(bg="#000000", highlightbackground=ACCENT)
+            self.bar_label.configure(bg="#000000")
+            self.bar_hint.configure(bg="#000000")
         except Exception:
             pass
 
