@@ -39,19 +39,42 @@ except Exception:
     DND_FILES = None
     HAS_DND = False
 
-APP_NAME = "FaceDrop"
-VERSION = "1.0.0"
+try:
+    from src.face_engine import (
+        ENROLL_CAPTURES,
+        ENROLL_PROMPTS,
+        FaceEngine,
+        FaceStore,
+        HAS_CV2,
+        PendingManager,
+        UnlockScanner,
+    )
+except Exception:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from src.face_engine import (
+        ENROLL_CAPTURES,
+        ENROLL_PROMPTS,
+        FaceEngine,
+        FaceStore,
+        HAS_CV2,
+        PendingManager,
+        UnlockScanner,
+    )
 
-# ---- palette (zinc-950 / 21st.dev-inspired dark, flat, hairline borders) ----
-BG = "#09090b"
-PANEL = "#111114"
-PANEL2 = "#18181c"
-BORDER = "#27272a"
-TEXT = "#fafafa"
-MUTED = "#a1a1aa"
-ACCENT = "#2dd4bf"
-ACCENT_DARK = "#042f2e"
-DANGER = "#f43f5e"
+APP_NAME = "FaceDrop"
+VERSION = "1.1.0"
+
+# ---- palette (exact Windows-FaceID theme) ----
+BG = "#0b0f17"
+PANEL = "#121826"
+PANEL2 = "#171f31"
+BORDER = "#243044"
+TEXT = "#f8fafc"
+MUTED = "#8b95a9"
+ACCENT = "#3b82f6"       # blue
+ACCENT_DARK = "#1d4ed8"
+AMBER = "#f59e0b"
+DANGER = "#ef4444"
 OK = "#22c55e"
 
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP_NAME)
@@ -238,6 +261,14 @@ class ApiClient:
     def ack(self, transfer_id, code, device_id):
         return self._post_json(f"/transfers/{transfer_id}/ack", {"code": code, "device_id": device_id})
 
+    def send_decision(self, transfer_id, code, device_id, decision, approver_name=""):
+        return self._post_json(f"/transfers/{transfer_id}/decision", {
+            "code": code,
+            "device_id": device_id,
+            "decision": decision,
+            "approver_name": approver_name,
+        })
+
     def send_file(self, code, from_device, to_device, file_path, display_name=None):
         name = display_name or os.path.basename(file_path)
         sha = sha256_of_file(file_path)
@@ -253,12 +284,19 @@ class FaceDropApp:
         self.root = root
         self.cfg = Config()
         self.client = ApiClient(self.cfg.relay_url)
+        self.face_store = FaceStore()
+        self.face_engine = FaceEngine(self.face_store)
+        self.pending_mgr = PendingManager(save_dir=self.cfg.save_dir)
+        self.pending_queue = []    # list of transfer dicts awaiting face approval
+        self._active_approval = None
         self.ui_queue = queue.Queue()
         self.devices = []          # list of device dicts
         self.target = "all"        # "all" or device_id
         self.recent_files = []     # list of (direction, name)
         self._dock_mode = False    # True when enlarged into scrollable File Dock
         self._hide_after_id = None
+        self._wave_phase = 0
+        self._wave_active = False
         self._stop = False
         self._build_main_window()
         self._build_drop_bar()
@@ -446,18 +484,50 @@ class FaceDropApp:
         self.bar_window.withdraw()
 
     def _position_bar(self, expanded=False):
+        """Top-centre floating pill (~240px wide, expanding to ~330px when scanning/hover)."""
         try:
             sw = self.bar_window.winfo_screenwidth()
-            sh = self.bar_window.winfo_screenheight()
             if self._dock_mode:
                 w, h = 480, 260
             elif expanded:
-                w, h = 460, 92
+                w, h = 330, 88
             else:
-                w, h = 460, 38
+                w, h = 240, 42
             x = (sw - w) // 2
-            y = sh - h - 12
+            y = 14
             self.bar_window.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
+    def _bar_expand(self, expanded):
+        self._wave_active = bool(expanded)
+        self.bar_label.configure(
+            text="  Release to send  " if expanded else f"  {APP_NAME} — drop to send  ",
+            fg=ACCENT if expanded else TEXT)
+        self._position_bar(expanded)
+        if expanded:
+            self._animate_waves()
+
+    def _animate_waves(self):
+        """Apple-like outward concentric wave rings on the top pill canvas."""
+        if not self._wave_active or self._stop:
+            return
+        try:
+            if not hasattr(self, "wave_canvas"):
+                self.wave_canvas = tk.Canvas(
+                    self.bar_frame, height=28, bg=PANEL, highlightthickness=0
+                )
+                self.wave_canvas.pack(side="bottom", fill="x")
+            c = self.wave_canvas
+            c.delete("all")
+            cx, cy = c.winfo_width() // 2 or 165, 14
+            for i in range(3):
+                r = ((self._wave_phase + i * 28) % 90) + 8
+                color = ACCENT if r < 45 else "#1e3a5f"
+                c.create_oval(cx - r, cy - r * 0.28, cx + r, cy + r * 0.28,
+                              outline=color, width=1.5)
+            self._wave_phase = (self._wave_phase + 5) % 90
+            self.bar_window.after(50, self._animate_waves)
         except Exception:
             pass
 
@@ -725,6 +795,18 @@ class FaceDropApp:
             time.sleep(3)
 
     def _receive_one(self, t):
+        if self.face_store.require_face_approval:
+            # Stage in quarantine; do NOT save to Downloads\FaceDrop or ack yet.
+            staged = self.pending_mgr.stage_path(t["id"], t["filename"])
+            self.ui_queue.put(("progress", 0.3, f"Incoming {t['filename']} — awaiting face approval"))
+            self.client.download(t["id"], self.cfg.code, self.cfg.device_id, staged)
+            got = sha256_of_file(staged)
+            if t.get("sha256") and got != t["sha256"]:
+                self.ui_queue.put(("log", f"✗ {t['filename']}: checksum mismatch (quarantined)"))
+            self.ui_queue.put(("pending_approval", t))
+            return
+
+        # Auto-save mode (when "Require face scan" toggle is OFF)
         os.makedirs(self.cfg.save_dir, exist_ok=True)
         self.ui_queue.put(("progress", 0.3, f"Receiving {t['filename']}…"))
         dest = os.path.join(self.cfg.save_dir, t["filename"])
@@ -775,6 +857,11 @@ class FaceDropApp:
                     elif msg[1].startswith("↓ Received "):
                         self.recent_files.insert(0, ("↓ Received", msg[1][11:]))
                         self._refresh_dock_list()
+                elif kind == "pending_approval":
+                    self.pending_queue.append(msg[1])
+                    self._show_pill_transfer(f"📩 {msg[1]['filename']} — look at camera")
+                    if self._active_approval is None:
+                        self._process_next_approval()
         except queue.Empty:
             pass
         self.root.after(150, self._drain_queue)
@@ -813,6 +900,143 @@ class FaceDropApp:
             self.log.configure(state="disabled")
         except Exception:
             pass
+
+
+    # ---------- Face ID approval queue ----------
+    def _process_next_approval(self):
+        if not self.pending_queue:
+            self._active_approval = None
+            return
+        t = self.pending_queue[0]
+        self._active_approval = t
+        win = tk.Toplevel(self.root)
+        win.title("FaceDrop — Face Scan Approval")
+        win.configure(bg=BG)
+        win.geometry("420x500")
+        win.attributes("-topmost", True)
+
+        idx_label = f"File 1 of {len(self.pending_queue)}"
+        tk.Label(win, text=idx_label, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(12, 0))
+        tk.Label(win, text=t["filename"], bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold")).pack(pady=(2, 2))
+        size_kb = max(1, int(t.get("size") or 0) // 1024)
+        tk.Label(win, text=f"{size_kb} KB  ·  from {t.get('from_device', 'sender')[:8]}",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(0, 10))
+
+        # Camera oval guide + sweeping blue scan line
+        canvas = tk.Canvas(win, width=300, height=210, bg=PANEL, highlightthickness=1,
+                           highlightbackground=BORDER)
+        canvas.pack(pady=4)
+        canvas.create_oval(90, 22, 210, 188, outline="#ffffff", width=2)
+        scan_line = canvas.create_line(92, 40, 208, 40, fill=ACCENT, width=2)
+
+        lbl_state = tk.Label(win, text="Look at camera to verify your face…",
+                             bg=BG, fg=AMBER, font=("Segoe UI", 10, "bold"))
+        lbl_state.pack(pady=(8, 4))
+
+        prog = ttk.Progressbar(win, mode="determinate", maximum=100, length=300)
+        prog.pack(pady=(0, 8))
+
+        # Password fallback
+        pw_frame = tk.Frame(win, bg=BG)
+        pw_frame.pack(pady=(2, 8))
+        tk.Label(pw_frame, text="Password fallback:", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
+        pw_var = tk.StringVar()
+        pw_entry = tk.Entry(pw_frame, textvariable=pw_var, show="•", bg=PANEL2, fg=TEXT,
+                            insertbackground=TEXT, relief="flat", width=16)
+        pw_entry.pack(side="left", padx=(6, 0))
+
+        btn_row = tk.Frame(win, bg=BG)
+        btn_row.pack(pady=10)
+        state = {"verified": False, "approver": "", "closed": False, "scan_y": 40, "scan_dir": 4}
+
+        def do_accept(_e=None):
+            if not state["verified"] or state["closed"]:
+                return
+            state["closed"] = True
+            self.pending_queue.pop(0)
+            self._finalize_approval(t, "approved", state["approver"] or "User")
+            win.destroy()
+            self._process_next_approval()
+
+        def do_reject(_e=None, reason="rejected"):
+            if state["closed"]:
+                return
+            state["closed"] = True
+            self.pending_queue.pop(0)
+            self._finalize_approval(t, reason, "")
+            win.destroy()
+            self._process_next_approval()
+
+        btn_accept = tk.Button(btn_row, text="Accept (Enter)", bg=OK, fg="#052e16",
+                               relief="flat", font=("Segoe UI", 10, "bold"),
+                               padx=16, pady=6, state="disabled", command=do_accept)
+        btn_accept.pack(side="left", padx=(0, 10))
+        btn_reject = tk.Button(btn_row, text="Reject (Esc)", bg=DANGER, fg="#ffffff",
+                               relief="flat", font=("Segoe UI", 10, "bold"),
+                               padx=16, pady=6, command=lambda: do_reject(reason="rejected"))
+        btn_reject.pack(side="left")
+
+        win.bind("<Return>", do_accept)
+        win.bind("<Escape>", lambda e: do_reject(reason="rejected"))
+
+        def unlock_accept(approver_name):
+            state["verified"] = True
+            state["approver"] = approver_name
+            lbl_state.configure(text=f"✓ Face verified, {approver_name} — press Enter to accept", fg=OK)
+            prog["value"] = 100
+            btn_accept.configure(state="normal")
+            self._show_pill_transfer(f"✓ Verified: {approver_name}")
+
+        def check_pw(*_args):
+            if self.face_store.check_password(pw_var.get()):
+                unlock_accept("Password")
+
+        pw_var.trace_add("write", check_pw)
+
+        # Animate sweeping blue scan line
+        def anim():
+            if state["closed"]:
+                return
+            y = state["scan_y"] + state["scan_dir"]
+            if y > 180 or y < 30:
+                state["scan_dir"] *= -1
+                y = state["scan_y"] + state["scan_dir"]
+            state["scan_y"] = y
+            try:
+                canvas.coords(scan_line, 92, y, 208, y)
+            except Exception:
+                return
+            win.after(40, anim)
+
+        anim()
+
+        # Timeout countdown (default 60s)
+        timeout_ms = max(10, int(self.face_store.approval_timeout)) * 1000
+        win.after(timeout_ms, lambda: do_reject(reason="expired"))
+
+    def _finalize_approval(self, t, decision, approver_name):
+        tid, fname = t["id"], t["filename"]
+        if decision == "approved":
+            try:
+                self.pending_mgr.approve(tid, fname)
+                self._log(f"↓ Received {fname}")
+                self._show_pill_transfer(f"✓ {approver_name} approved {fname}", auto_hide_ms=2500)
+            except Exception as e:
+                self._log(f"✗ Move failed {fname}: {e}")
+        else:
+            self.pending_mgr.discard(tid)
+            self._log(f"✕ {decision.capitalize()} {fname}")
+            self._show_pill_transfer(f"✕ {decision.capitalize()} {fname}", auto_hide_ms=2000)
+
+        def notify_relay():
+            try:
+                self.client.send_decision(tid, self.cfg.code, self.cfg.device_id, decision, approver_name)
+                if decision == "approved":
+                    self.client.ack(tid, self.cfg.code, self.cfg.device_id)
+            except Exception:
+                pass
+
+        threading.Thread(target=notify_relay, daemon=True).start()
 
 
 def main():
