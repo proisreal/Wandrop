@@ -1,0 +1,20 @@
+# FaceDrop — Hyprland window rules
+# Add this snippet to ~/.config/hypr/hyprland.conf
+
+# Main window
+windowrulev2 = float, class:^(FaceDrop|facedrop)$, title:^(FaceDrop 1\.1\.0)$
+windowrulev2 = center, class:^(FaceDrop|facedrop)$, title:^(FaceDrop 1\.1\.0)$
+
+# Top-centre Dynamic Notch / Drop Bar
+windowrulev2 = float, title:^(FaceDrop)$
+windowrulev2 = pin, title:^(FaceDrop)$
+windowrulev2 = noborder, title:^(FaceDrop)$
+windowrulev2 = noshadow, title:^(FaceDrop)$
+
+# Face Scan Approval window (always on top, centered)
+windowrulev2 = float, title:^(FaceDrop — Face Scan Approval)$
+windowrulev2 = pin, title:^(FaceDrop — Face Scan Approval)$
+windowrulev2 = center, title:^(FaceDrop — Face Scan Approval)$
+
+# Optional: autostart FaceDrop with Hyprland
+# exec-once = /path/to/Wandrop/linux/run.sh
