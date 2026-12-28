@@ -317,6 +317,26 @@ class Handler(BaseHTTPRequestHandler):
                     t["sha256"] = digest
             return self._send_json({"ok": True, "id": tid, "sha256": digest, "sha256_ok": sha_ok})
 
+        if path.startswith("/transfers/") and path.endswith("/decision"):
+            tid = unquote(path.split("/")[2])
+            body = self._read_json()
+            code = _norm_code(body.get("code", ""))
+            device_id = body.get("device_id", "")
+            decision = (body.get("decision") or "").strip().lower()
+            approver_name = (body.get("approver_name") or "").strip()[:64]
+            if decision not in ("approved", "rejected", "expired"):
+                return self._send_json({"error": "decision must be approved, rejected, or expired"}, 400)
+            if not self._check_device(code, device_id):
+                return self._send_json({"error": "unknown device"}, 401)
+            with _lock:
+                t = _transfers.get(tid)
+                if not t or t["code"] != code:
+                    return self._send_json({"error": "transfer not found"}, 404)
+                t["decision"] = decision
+                t["approver_name"] = approver_name
+                t["decided_at"] = _now()
+            return self._send_json({"ok": True, "id": tid, "decision": decision, "approver_name": approver_name})
+
         if path.startswith("/transfers/") and path.endswith("/ack"):
             tid = unquote(path.split("/")[2])
             body = self._read_json()
