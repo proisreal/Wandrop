@@ -174,8 +174,36 @@ class ApiClient:
         with urllib.request.urlopen(self._url(path), timeout=30) as r:
             return json.loads(r.read().decode() or "{}")
 
-    def register(self, code, name, platform="windows"):
-        return self._post_json("/register", {"code": code, "name": name, "platform": platform})
+    def register(self, code, name, platform="windows", lan_url=""):
+        return self._post_json("/register", {"code": code, "name": name,
+                                             "platform": platform, "lan_url": lan_url})
+
+    @staticmethod
+    def try_direct_upload(lan_url, file_path, display_name=None):
+        """Try direct same-Wi-Fi upload to peer's lan_url. Returns True on success."""
+        if not lan_url:
+            return False
+        base = lan_url.rstrip("/")
+        try:
+            with urllib.request.urlopen(f"{base}/health", timeout=1.5) as r:
+                if r.status != 200:
+                    return False
+            name = display_name or os.path.basename(file_path)
+            size = os.path.getsize(file_path)
+            req = urllib.request.Request(
+                f"{base}/direct_upload",
+                data=open(file_path, "rb"),
+                method="POST",
+                headers={
+                    "Content-Length": str(size),
+                    "Content-Type": "application/octet-stream",
+                    "X-Filename": name,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return 200 <= r.status < 300
+        except Exception:
+            return False
 
     def devices(self, code, device_id):
         from urllib.parse import quote
@@ -540,13 +568,24 @@ class FaceDropApp:
 
     def _connect_worker(self):
         try:
-            r = self.client.register(self.cfg.code, self.cfg.device_name)
+            lan_url = self._local_lan_url()
+            r = self.client.register(self.cfg.code, self.cfg.device_name, lan_url=lan_url)
             self.cfg.device_id = r["device_id"]
             self.cfg.token = r.get("token", "")
             self.cfg.save()
             self.ui_queue.put(("paired", "Connected."))
         except Exception as e:
             self.ui_queue.put(("error", f"Could not reach relay: {e}"))
+
+    def _local_lan_url(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            return f"http://{ip}:8766"
+        except Exception:
+            return ""
 
     def on_unpair(self):
         self.cfg.device_id = ""
@@ -585,11 +624,20 @@ class FaceDropApp:
 
     def _send_worker(self, items, target):
         total = len(items)
+        peer_lan = ""
+        if target != "all":
+            for d in self.devices:
+                if d.get("device_id") == target:
+                    peer_lan = d.get("lan_url", "")
+                    break
         for i, (path, name) in enumerate(items, 1):
             try:
                 self.ui_queue.put(("progress", (i - 1) / total, f"Sending {name}…"))
-                self.client.send_file(self.cfg.code, self.cfg.device_id, target, path, name)
-                self.ui_queue.put(("log", f"✓ Sent {name}"))
+                if peer_lan and self.client.try_direct_upload(peer_lan, path, name):
+                    self.ui_queue.put(("log", f"✓ Sent {name} (direct Wi-Fi)"))
+                else:
+                    self.client.send_file(self.cfg.code, self.cfg.device_id, target, path, name)
+                    self.ui_queue.put(("log", f"✓ Sent {name}"))
             except Exception as e:
                 self.ui_queue.put(("log", f"✗ Failed {name}: {e}"))
         self.ui_queue.put(("progress", 1.0, "Done."))
@@ -601,6 +649,60 @@ class FaceDropApp:
         self._bg_started = True
         threading.Thread(target=self._devices_loop, daemon=True).start()
         threading.Thread(target=self._receiver_loop, daemon=True).start()
+        threading.Thread(target=self._lan_receiver_loop, daemon=True).start()
+
+    def _lan_receiver_loop(self):
+        """Lightweight direct same-Wi-Fi receiver on port 8766."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        app = self
+
+        class LanHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.rstrip("/") == "/health":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                if self.path.rstrip("/") != "/direct_upload":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                fname = os.path.basename(self.headers.get("X-Filename") or "file")
+                length = int(self.headers.get("Content-Length") or 0)
+                os.makedirs(app.cfg.save_dir, exist_ok=True)
+                dest = os.path.join(app.cfg.save_dir, fname)
+                base, ext = os.path.splitext(dest)
+                n = 1
+                while os.path.exists(dest):
+                    dest = f"{base} ({n}){ext}"
+                    n += 1
+                app.ui_queue.put(("progress", 0.3, f"Receiving {fname} (Wi-Fi)…"))
+                with open(dest, "wb") as f:
+                    remaining = length
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        remaining -= len(chunk)
+                app.ui_queue.put(("log", f"↓ Received {fname} (direct Wi-Fi)"))
+                app.ui_queue.put(("progress", 1.0, f"Received {fname}"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", 8766), LanHandler)
+            srv.serve_forever()
+        except Exception:
+            pass
 
     def _devices_loop(self):
         while not self._stop:

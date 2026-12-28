@@ -38,9 +38,47 @@ class ApiClient(baseUrl: String) {
         return text
     }
 
-    fun register(code: String, name: String, platform: String = "android"): JSONObject =
+    fun register(code: String, name: String, platform: String = "android", lanUrl: String = ""): JSONObject =
         postJson("/register", JSONObject()
-            .put("code", code).put("name", name).put("platform", platform))
+            .put("code", code).put("name", name).put("platform", platform).put("lan_url", lanUrl))
+
+    /** Try direct same-Wi-Fi upload to peer's lan_url. Returns true if sent directly. */
+    fun tryDirectUpload(lanUrl: String, file: File, displayName: String): Boolean {
+        if (lanUrl.isEmpty()) return false
+        val base = lanUrl.trimEnd('/')
+        return try {
+            val health = URL("$base/health").openConnection() as HttpURLConnection
+            health.connectTimeout = 1500
+            health.readTimeout = 1500
+            val ok = health.responseCode == 200
+            health.disconnect()
+            if (!ok) return false
+
+            val conn = URL("$base/direct_upload").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/octet-stream")
+            conn.setRequestProperty("Content-Length", file.length().toString())
+            conn.setRequestProperty("X-Filename", displayName)
+            conn.connectTimeout = 2000
+            conn.readTimeout = 600000
+            file.inputStream().use { input ->
+                conn.outputStream.use { out ->
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            val sent = conn.responseCode in 200..299
+            conn.disconnect()
+            sent
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun devices(code: String, deviceId: String): JSONArray =
         JSONArray(getText("/devices?code=${enc(code)}&device_id=${enc(deviceId)}"))

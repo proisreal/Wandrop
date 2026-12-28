@@ -152,6 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 peers = [{"device_id": d["device_id"], "name": d["name"],
                           "platform": d["platform"], "last_seen": d["last_seen"],
+                          "lan_url": d.get("lan_url", ""),
                           "online": (_now() - d["last_seen"]) < ONLINE_WINDOW}
                          for d in _devices.values() if d["code"] == code]
             return self._send_json(peers)
@@ -215,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             provided_otp = (body.get("otp") or "").strip()
             name = (body.get("name") or "Device").strip()[:64] or "Device"
             platform = (body.get("platform") or "unknown").strip()[:32]
+            lan_url = (body.get("lan_url") or "").strip()[:128]
             device_id = uuid.uuid4().hex
             token = uuid.uuid4().hex
             with _lock:
@@ -237,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                     role = "peer"
                 _devices[device_id] = {"device_id": device_id, "token": token, "code": code,
                                        "name": name, "platform": platform,
+                                       "lan_url": lan_url,
                                        "last_seen": _now(), "created": _now()}
             resp = {"device_id": device_id, "token": token, "code": code,
                     "name": name, "platform": platform, "role": role}
