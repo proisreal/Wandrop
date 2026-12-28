@@ -27,33 +27,13 @@
             android:layout_marginBottom="6dp">
 
             <TextView
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:text="FaceDrop"
                 android:textColor="@color/text"
                 android:textSize="30sp"
                 android:textStyle="bold"
                 android:letterSpacing="-0.02" />
-
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill"
-                android:elevation="8dp"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:paddingTop="7dp"
-                android:paddingBottom="7dp"
-                android:text="● Transferring…"
-                android:textColor="@color/text"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.02"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:visibility="gone" />
         </LinearLayout>
 
         <TextView

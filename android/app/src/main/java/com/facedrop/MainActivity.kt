@@ -34,22 +34,12 @@ class MainActivity : Activity() {
         val btnConnect = findViewById<Button>(R.id.btnConnect)
         val btnUnpair = findViewById<Button>(R.id.btnUnpair)
         val btnBattery = findViewById<Button>(R.id.btnBattery)
-        val tvStatus = findViewById<TextView>(R.id.tvStatus)
 
         val edgeHandle = findViewById<View>(R.id.edgeHandle)
         val drawerBackdrop = findViewById<View>(R.id.drawerBackdrop)
         val sideDrawer = findViewById<LinearLayout>(R.id.sideDrawer)
         val recentList = findViewById<LinearLayout>(R.id.recentList)
         val btnCloseDrawer = findViewById<Button>(R.id.btnCloseDrawer)
-
-        fun showPill(text: String) {
-            tvStatus.text = text
-            tvStatus.visibility = View.VISIBLE
-        }
-
-        fun hidePill() {
-            tvStatus.visibility = View.GONE
-        }
 
         fun openDrawer() {
             recentList.removeAllViews()
@@ -118,8 +108,6 @@ class MainActivity : Activity() {
         etCode.setText(prefs.code)
         etName.setText(prefs.deviceName.ifEmpty { Build.MODEL ?: "Android" })
 
-        // Pill stays hidden when idle; start background receiver if already paired
-        hidePill()
         if (prefs.paired) {
             startReceiver()
         }
@@ -133,7 +121,7 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
             if (!relay.startsWith("http")) relay = "http://$relay"
-            showPill("Connecting…")
+            Toast.makeText(this, "Connecting…", Toast.LENGTH_SHORT).show()
             Thread {
                 try {
                     val res = ApiClient(relay).register(code, name, "android")
@@ -143,13 +131,11 @@ class MainActivity : Activity() {
                     prefs.deviceId = res.getString("device_id")
                     prefs.token = res.optString("token", "")
                     runOnUiThread {
-                        hidePill()
                         startReceiver()
                         Toast.makeText(this, "Connected ($code)!", Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
-                        hidePill()
                         Toast.makeText(this, "Could not reach relay: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -159,7 +145,6 @@ class MainActivity : Activity() {
         btnUnpair.setOnClickListener {
             prefs.clearPairing()
             stopService(Intent(this, ReceiverService::class.java))
-            hidePill()
             Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show()
         }
 
